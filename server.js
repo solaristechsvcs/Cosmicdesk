@@ -405,12 +405,16 @@ async function serve() {
   await pool.execute("SELECT help_topic_id FROM tickets LIMIT 0");
   const Store = MySQLStoreFactory(session),
     store = new Store({ ...config.mysql, createDatabaseTable: true });
+  const { createDiscordWorker } = await import("./src/discord.js");
+  const notifications = createDiscordWorker({ pool, config });
   const app = createApp({ config, pool, store });
   const server = app.listen(config.port, config.host || "0.0.0.0", () =>
     console.log("CosmicDesk ready on port " + config.port),
   );
+  notifications.start();
   const shutdown = () =>
     server.close(async () => {
+      await notifications.stop();
       await store.close();
       await pool.end();
       process.exit(0);

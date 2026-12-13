@@ -23,3 +23,7 @@ Stop the new process. Restore the pre-upgrade database backup and previous code/
 ## Duplicate help_topic_id recovery
 
 If startup previously failed with Duplicate column name help_topic_id, install the latest main and restart (the Wisp updater does this automatically). The runner retains the compatible column, verifies/adds the help-topic foreign key and queue index, ensures supporting tables/defaults, and records migration 002 only after success. Existing settings, topics, messages, attachments, guest tokens and department membership are preserved. If the membership table was created during an interrupted upgrade but never populated, an admin must assign staff departments; recovery deliberately avoids granting extra access. No table drop, data reset or manual schema_migrations insertion is needed for the standard schema.
+
+## Discord migration
+
+Migration 003 adds discord_notifications and default disabled Discord settings. It does not alter existing ticket columns or delete data. It is safe to resume after an interrupted CREATE/seed step; existing queue rows and saved settings are preserved. No notifications are sent until an administrator saves a webhook and enables notifications.

@@ -22,17 +22,21 @@ export const field = (
 
 export const form = (req, action, body, multipart = false) => {
   const label =
-    action === "/logout"
-      ? "Sign out"
-      : action.endsWith("/reply")
-        ? "Send reply / note"
-        : action === "/tickets/new"
-          ? "Create ticket"
-          : action === "/login"
-            ? "Sign in"
-            : action === "/register"
-              ? "Create account"
-              : "Save changes";
+    action === "/admin/notifications/test"
+      ? "Send test notification"
+      : action === "/admin/notifications/retry"
+        ? "Retry failed notifications"
+        : action === "/logout"
+          ? "Sign out"
+          : action.endsWith("/reply")
+            ? "Send reply / note"
+            : action === "/tickets/new"
+              ? "Create ticket"
+              : action === "/login"
+                ? "Sign in"
+                : action === "/register"
+                  ? "Create account"
+                  : "Save changes";
   return `<form method="post" action="${action}" ${multipart ? 'enctype="multipart/form-data"' : ""}><input type="hidden" name="_csrf" value="${csrf(req)}">${body}<div class="form-actions"><button>${label}</button></div></form>`;
 };
 const queues = [
@@ -76,6 +80,7 @@ export const page = (req, title, body) => {
               ["departments", "Departments"],
               ["topics", "Help topics"],
               ["settings", "Configuration"],
+              ["notifications", "Notifications"],
               ["audit", "Audit log"],
             ]
               .map(([key, label]) =>

@@ -72,7 +72,11 @@ export async function migrate(db, { log = console.log } = {}) {
     await db.query(
       "CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(100) PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
     );
-    for (const version of ["001_attachments.sql", "002_helpdesk.sql"]) {
+    for (const version of [
+      "001_attachments.sql",
+      "002_helpdesk.sql",
+      "003_discord.sql",
+    ]) {
       const [rows] = await db.execute(
         "SELECT version FROM schema_migrations WHERE version=?",
         [version],

@@ -1,3 +1,4 @@
+import { registerNotificationRoutes } from "./notification-routes.js";
 import { csrf, staff, hash, canAccess } from "./access.js";
 import {
   esc,
@@ -168,9 +169,11 @@ export function createApp({ config, pool, store }) {
             ).map((r) => String(r.department_id))
           : [];
         req.settings = Object.fromEntries(
-          (await q("SELECT setting_key,setting_value FROM settings")).map(
-            (r) => [r.setting_key, r.setting_value],
-          ),
+          (
+            await q(
+              "SELECT setting_key,setting_value FROM settings WHERE setting_key != 'discord_webhook_url'",
+            )
+          ).map((r) => [r.setting_key, r.setting_value]),
         );
         next();
       })
@@ -359,6 +362,11 @@ export function createApp({ config, pool, store }) {
           [id, req.session.user?.id || null, name, clean(message)],
         );
         await saveAttachment(conn, m.insertId, req.file);
+        if (req.settings.discord_enabled === "1")
+          await conn.execute(
+            "INSERT INTO discord_notifications(ticket_id) VALUES (?)",
+            [id],
+          );
         await conn.commit();
       } catch (e) {
         await conn.rollback();
@@ -961,6 +969,7 @@ export function createApp({ config, pool, store }) {
   });
   app.post("/admin/topics", requireAdmin, saveTopic);
   app.post("/admin/topics/:id", requireAdmin, saveTopic);
+  registerNotificationRoutes(app, { pool, config, requireAdmin, route, fail });
   app.get("/admin/settings", requireAdmin, (req, res) =>
     res.send(
       page(
