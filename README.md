@@ -13,7 +13,7 @@ An original cosmic-themed helpdesk built with Node.js 24, Express and MySQL 8.4.
 - Public replies and private internal notes. One attachment per submission/reply/note, up to 5 MiB; PNG/JPEG/WebP/PDF/text MIME allowlist. Files are stored in MySQL and downloaded as binary; internal-note files require staff access.
 - Admin pages to change user roles/memberships, create departments, create/edit/deactivate help topics, configure desk name/welcome text/guest submission, and view the latest 200 audit events. Self-demotion is blocked.
 - MySQL sessions, CSRF protection, escaped HTML, security headers, session regeneration, live role/membership refresh and basic per-process write/login limits.
-- Discord new-ticket webhooks with admin setup/test, persistent delivery queue, retries and delivery status.
+- Discord ticket-activity webhooks with admin setup/test, persistent delivery queue, retries and delivery status.
 - Versioned migration runner, lockfile, Docker/Compose, Wisp instructions and GitHub Actions with MySQL workflow tests.
 
 ## Start
@@ -29,7 +29,7 @@ See [deployment](docs/DEPLOYMENT.md), [migration and rollback](docs/MIGRATIONS.m
 
 ## Pending / limits
 
-This is the initial web helpdesk release. Email delivery and ingestion, email verification, password/link recovery, MFA/SSO, SLAs, escalations, saved/custom queues, teams, canned replies, knowledge base, email/reply notifications, reporting, custom fields and an external API are not implemented. Staff use existing registered accounts promoted by an admin; invitations and account suspension/deletion are pending. Department rename/deactivation and bulk operations are pending. Customers have not been imported from another product.
+This is the initial web helpdesk release. Email delivery and ingestion, email verification, password/link recovery, MFA/SSO, SLAs, escalations, saved/custom queues, teams, canned replies, knowledge base, email notifications, reporting, custom fields and an external API are not implemented. Staff use existing registered accounts promoted by an admin; invitations and account suspension/deletion are pending. Department rename/deactivation and bulk operations are pending. Customers have not been imported from another product.
 
 Attachments use client-declared MIME filtering, not malware scanning or content sniffing; storage quotas and retention are pending. Rate limits are per process and reset on restart; use edge abuse protection for public traffic. Audit covers role, membership, assignment, status and routing changes, not every read or configuration edit. Agent/admin roles have fixed permissions, not customizable permission sets. Admin user management lists the latest 250 accounts; broader account search/pagination is pending. There is no live production deployment in this change.
 
@@ -46,4 +46,6 @@ Use the header’s Light mode / Dark mode button to switch appearance instantly.
 
 ## Discord alerts
 
-Restart Wisp to install the update and apply migration 003. Open **Admin → Notifications**, paste your Discord channel webhook URL, set your helpdesk public URL, enable alerts and save. Use **Send test notification** to check the connection. New guest/customer tickets then post to that channel. See [Discord setup and delivery behavior](docs/DEPLOYMENT.md#discord-new-ticket-notifications).
+Restart Wisp to install the update and apply migration 003. Open **Admin → Notifications**, paste your Discord channel webhook URL, set your helpdesk public URL, enable alerts and save. Use **Send test notification** to check the connection. New tickets, public replies, assignments, priority/status changes and department transfers then post to that channel. Internal notes and reply bodies stay private. See [Discord setup and delivery behavior](docs/DEPLOYMENT.md#discord-ticket-notifications).
+
+Existing Discord setups also receive update alerts after restarting Wisp to apply migration 004; the webhook configuration is retained. Unchanged saves do not send alerts.

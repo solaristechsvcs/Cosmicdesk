@@ -270,6 +270,226 @@ test(
         [pending.id],
       );
       assert.ok(resumed.delivered_at);
+
+      // Reproduce a partial upgrade from the old one-alert-per-ticket schema.
+      const [preserved] = await db.query(
+        "SELECT id,ticket_id,attempts,delivered_at,failed FROM discord_notifications ORDER BY id",
+      );
+      await db.query(
+        "ALTER TABLE discord_notifications ADD UNIQUE KEY legacy_ticket_unique(ticket_id); DROP INDEX idx_discord_ticket ON discord_notifications; ALTER TABLE discord_notifications DROP COLUMN event_data; DELETE FROM schema_migrations WHERE version='004_discord_events.js'",
+      );
+      await migrate(db, { log: () => {} });
+      await migrate(db, { log: () => {} });
+      const [afterUpgrade] = await db.query(
+        "SELECT id,ticket_id,attempts,delivered_at,failed FROM discord_notifications ORDER BY id",
+      );
+      assert.deepEqual(afterUpgrade, preserved);
+      const [[history]] = await db.query(
+        "SELECT COUNT(*) count FROM schema_migrations",
+      );
+      assert.equal(history.count, 4);
+      await db.query(
+        "UPDATE discord_notifications SET delivered_at=NULL,attempts=0,next_attempt_at=NOW() ORDER BY id LIMIT 1",
+      );
+      const legacy = [];
+      const legacyWorker = makeWorker(async (url, options) => {
+        legacy.push(JSON.parse(options.body));
+        return new Response(null, { status: 204 });
+      });
+      await legacyWorker.tick();
+      await legacyWorker.stop();
+      assert.equal(legacy.length, 1);
+      assert.match(legacy[0].embeds[0].title, /^New ticket #/);
+      const [[active]] = await db.query(
+        "SELECT id FROM tickets WHERE customer_id=3 ORDER BY id DESC LIMIT 1",
+      );
+      const activePath = "/tickets/" + active.id;
+      const [[guestTicket]] = await db.query(
+        "SELECT id FROM tickets WHERE customer_id IS NULL LIMIT 1",
+      );
+      const guestPath = "/tickets/" + guestTicket.id;
+      const jobCount = async () => {
+        const [[row]] = await db.query(
+          "SELECT COUNT(*) count FROM discord_notifications",
+        );
+        return row.count;
+      };
+      const baseline = await jobCount();
+      assert.equal(
+        (await post(staff, activePath + "/status", { status: "pending" }))
+          .status,
+        404,
+      );
+      assert.equal(
+        (await post(admin, activePath + "/status", { status: "unknown" }))
+          .status,
+        400,
+      );
+      assert.equal(
+        (await post(admin, activePath + "/assign", { staff_id: "3" })).status,
+        400,
+      );
+      for (const [endpoint, body] of [
+        ["status", { status: "open" }],
+        ["assign", { staff_id: "" }],
+        ["routing", { department_id: "1", priority: "high" }],
+      ])
+        assert.equal(
+          (await post(admin, activePath + "/" + endpoint, body)).status,
+          302,
+        );
+      assert.equal(await jobCount(), baseline);
+      assert.equal(
+        (
+          await post(customer, activePath + "/reply", {
+            body: "private customer reply",
+          })
+        ).status,
+        302,
+      );
+      assert.equal(
+        (
+          await post(guest, guestPath + "/reply", {
+            body: "private guest reply",
+          })
+        ).status,
+        302,
+      );
+      assert.equal(
+        (
+          await post(admin, activePath + "/reply", {
+            body: "private staff public reply",
+          })
+        ).status,
+        302,
+      );
+      const beforeNote = await jobCount();
+      assert.equal(
+        (
+          await post(admin, activePath + "/reply", {
+            body: "sensitive internal investigation",
+            internal_note: "1",
+          })
+        ).status,
+        302,
+      );
+      assert.equal(await jobCount(), beforeNote);
+      await db.query(
+        "INSERT INTO staff_departments(user_id,department_id) VALUES (2,1)",
+      );
+      for (const id of ["2", "2", "", "2"])
+        assert.equal(
+          (await post(admin, activePath + "/assign", { staff_id: id })).status,
+          302,
+        );
+      for (const status of ["pending", "closed", "open", "open"])
+        assert.equal(
+          (await post(admin, activePath + "/status", { status })).status,
+          302,
+        );
+      for (const priority of ["urgent", "urgent", "low"])
+        assert.equal(
+          (
+            await post(admin, activePath + "/routing", {
+              department_id: "1",
+              priority,
+            })
+          ).status,
+          302,
+        );
+      assert.equal(
+        (
+          await post(admin, activePath + "/routing", {
+            department_id: "2",
+            priority: "normal",
+          })
+        ).status,
+        302,
+      );
+      assert.equal(
+        (
+          await post(staff, activePath + "/reply", {
+            body: "must not post outside department",
+          })
+        ).status,
+        403,
+      );
+      assert.equal(await jobCount(), baseline + 12);
+      const [activities] = await db.query(
+        "SELECT event_type,event_data FROM discord_notifications WHERE event_data IS NOT NULL ORDER BY id",
+      );
+      const kinds = activities.map((row) => row.event_type);
+      assert.equal(kinds.filter((kind) => kind === "reply").length, 3);
+      assert.equal(kinds.filter((kind) => kind === "assignment").length, 3);
+      assert.equal(kinds.filter((kind) => kind === "status").length, 3);
+      assert.equal(kinds.filter((kind) => kind === "priority").length, 2);
+      assert.equal(kinds.filter((kind) => kind === "updated").length, 1);
+      const updates = [];
+      const updateWorker = makeWorker(async (url, options) => {
+        updates.push(JSON.parse(options.body));
+        return new Response(null, { status: 204 });
+      });
+      await updateWorker.tick();
+      await updateWorker.tick();
+      await updateWorker.stop();
+      assert.equal(updates.length, 12);
+      const pendingAlert = updates.find(
+        (payload) =>
+          payload.embeds[0].title.startsWith("Status changed") &&
+          payload.embeds[0].fields.find((f) => f.name === "Status").value ===
+            "pending",
+      );
+      assert.ok(pendingAlert);
+      assert.equal(
+        pendingAlert.embeds[0].fields.find((f) => f.name === "Priority").value,
+        "high",
+      );
+      assert.equal(
+        pendingAlert.embeds[0].fields.find((f) => f.name === "Department")
+          .value,
+        "General Support",
+      );
+      const finalAlert = updates.find((payload) =>
+        payload.embeds[0].title.startsWith("Ticket updated"),
+      );
+      assert.equal(
+        finalAlert.embeds[0].fields.find((f) => f.name === "Assigned to change")
+          .value,
+        "staff → Unassigned",
+      );
+      const allMessages = JSON.stringify(updates);
+      for (const secret of [
+        "private customer reply",
+        "private guest reply",
+        "private staff public reply",
+        "sensitive internal investigation",
+        "guest@example.com",
+        "?token=",
+      ])
+        assert.ok(!allMessages.includes(secret));
+      // The mutation and audit event must roll back if the queue insert fails.
+      await db.query(
+        "CREATE TRIGGER reject_discord_event BEFORE INSERT ON discord_notifications FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='intentional test queue failure'",
+      );
+      assert.equal(
+        (await post(admin, activePath + "/status", { status: "closed" }))
+          .status,
+        500,
+      );
+      const [[rolledBack]] = await db.query(
+        "SELECT status FROM tickets WHERE id=?",
+        [active.id],
+      );
+      assert.equal(rolledBack.status, "open");
+      assert.equal(await jobCount(), baseline + 12);
+      await db.query("DROP TRIGGER reject_discord_event");
+      assert.equal((await post(admin, "/admin/notifications", {})).status, 302);
+      assert.equal(
+        (await post(admin, activePath + "/status", { status: "pending" }))
+          .status,
+        302,
+      );
+      assert.equal(await jobCount(), baseline + 12);
       assert.equal(
         (
           await post(admin, "/admin/notifications", {

@@ -24,7 +24,7 @@ export function registerNotificationRoutes(
         "SELECT SUM(delivered_at IS NULL AND failed=0) pending,SUM(delivered_at IS NOT NULL) delivered,SUM(failed=1) failed FROM discord_notifications",
       );
       const recent = await q(
-        "SELECT ticket_id,attempts,delivered_at,failed,last_error FROM discord_notifications ORDER BY id DESC LIMIT 10",
+        "SELECT ticket_id,event_type,attempts,delivered_at,failed,last_error FROM discord_notifications ORDER BY id DESC LIMIT 10",
       );
       const notices = {
         saved: "Notification settings saved.",
@@ -36,7 +36,7 @@ export function registerNotificationRoutes(
         Object.hasOwn(notices, req.query.notice)
           ? '<p role="status">' + notices[req.query.notice] + "</p>"
           : "") +
-        "<article><h2>Discord · New ticket alerts</h2><p>Send ticket number, subject, department, priority, and a staff sign-in link to your Discord channel. Messages and attachments stay in CosmicDesk.</p><p>Webhook: " +
+        "<article><h2>Discord · Ticket activity alerts</h2><p>Send alerts for new tickets, public replies, assignments, priority/status changes, and department transfers. Alerts include ticket details and a staff sign-in link. Internal notes, message bodies, and attachments stay in CosmicDesk.</p><p>Webhook: " +
         (saved.discord_webhook_url ? "Saved (hidden)" : "Not configured") +
         "</p>" +
         form(
@@ -44,7 +44,7 @@ export function registerNotificationRoutes(
           "/admin/notifications",
           '<label><input type="checkbox" name="enabled" value="1" ' +
             (saved.discord_enabled === "1" ? "checked" : "") +
-            "> Enable new ticket notifications</label>" +
+            "> Enable ticket notifications</label>" +
             field(
               "Discord webhook URL (leave blank to keep the saved URL)",
               "webhook_url",
@@ -84,6 +84,8 @@ export function registerNotificationRoutes(
               '">Ticket #' +
               job.ticket_id +
               "</a> · " +
+              esc(job.event_type || "created") +
+              " · " +
               (job.delivered_at
                 ? "Delivered"
                 : job.failed

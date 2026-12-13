@@ -32,35 +32,103 @@ export function webhookUrl(value) {
     throw new Error("Discord webhook URL is too long.");
   return url.href;
 }
-export function notificationPayload(ticket, publicUrl, { test = false } = {}) {
+
+export async function queueDiscordEvent(
+  conn,
+  { ticketId, event = "created", actor = "", changes = [] },
+) {
+  const [[ticket]] = await conn.execute(
+    "SELECT t.id,t.subject,t.priority,t.status,d.name department FROM tickets t JOIN departments d ON d.id=t.department_id WHERE t.id=?",
+    [ticketId],
+  );
+  if (!ticket) throw new Error("Cannot queue activity for a missing ticket.");
+  const data = {
+    ticket: {
+      id: ticket.id,
+      subject: ticket.subject,
+      priority: ticket.priority,
+      status: ticket.status,
+      department: ticket.department,
+    },
+    actor,
+    changes,
+    occurredAt: new Date().toISOString(),
+  };
+  await conn.execute(
+    "INSERT INTO discord_notifications(ticket_id,event_type,event_data) VALUES (?,?,?)",
+    [ticketId, event, JSON.stringify(data)],
+  );
+}
+export function notificationPayload(
+  ticket,
+  publicUrl,
+  { test = false, event = "created", data = null } = {},
+) {
+  const snapshot = data?.ticket || ticket;
+  const labels = {
+    created: "New ticket",
+    reply: "New reply on ticket",
+    assignment: "Assignment changed on ticket",
+    priority: "Priority changed on ticket",
+    status: "Status changed on ticket",
+    department: "Department changed on ticket",
+    updated: "Ticket updated",
+  };
   const embed = test
     ? {
         title: "CosmicDesk webhook test",
         description:
-          "Discord notifications are connected. New tickets will appear here when enabled.",
+          "Discord notifications are connected. Enabled ticket activity will appear here.",
         color: 0x6554b4,
       }
     : {
-        title: "New ticket #" + ticket.id,
-        description: String(ticket.subject).slice(0, 200),
+        title: (labels[event] || labels.updated) + " #" + snapshot.id,
+        description: String(snapshot.subject).slice(0, 200),
         color: 0x6554b4,
         fields: [
           {
             name: "Department",
-            value: String(ticket.department || "Support").slice(0, 100),
+            value: String(snapshot.department || "Support").slice(0, 100),
             inline: true,
           },
           {
             name: "Priority",
-            value: String(ticket.priority || "normal"),
+            value: String(snapshot.priority || "normal"),
             inline: true,
           },
-          { name: "Status", value: "Open", inline: true },
+          {
+            name: "Status",
+            value: String(snapshot.status || "open"),
+            inline: true,
+          },
         ],
         footer: { text: "CosmicDesk · Staff sign-in required" },
-        timestamp: new Date().toISOString(),
+        timestamp: data?.occurredAt || new Date().toISOString(),
       };
   if (!test) {
+    for (const change of (Array.isArray(data?.changes)
+      ? data.changes
+      : []
+    ).slice(0, 8))
+      if (
+        ["Status", "Priority", "Department", "Assigned to"].includes(
+          change.name,
+        )
+      )
+        embed.fields.push({
+          name: change.name + " change",
+          value:
+            String(change.from ?? "Unassigned").slice(0, 120) +
+            " → " +
+            String(change.to ?? "Unassigned").slice(0, 120),
+          inline: false,
+        });
+    if (data?.actor)
+      embed.fields.push({
+        name: event === "reply" ? "Reply from" : "Changed by",
+        value: String(data.actor).slice(0, 120),
+        inline: true,
+      });
     try {
       const base = new URL(publicUrl);
       if (
@@ -69,11 +137,11 @@ export function notificationPayload(ticket, publicUrl, { test = false } = {}) {
         !base.password
       )
         embed.url = new URL(
-          "/tickets/" + encodeURIComponent(ticket.id),
+          "/tickets/" + encodeURIComponent(snapshot.id),
           base,
         ).href;
     } catch {
-      /* A missing public URL does not prevent notification delivery. */
+      /* Missing public URL does not prevent delivery. */
     }
   }
   return {
@@ -176,7 +244,7 @@ export function createDiscordWorker({
         try {
           await conn.beginTransaction();
           const [rows] = await conn.execute(
-            "SELECT id,ticket_id,attempts FROM discord_notifications WHERE failed=0 AND delivered_at IS NULL AND next_attempt_at<=NOW() AND (leased_until IS NULL OR leased_until<NOW()) ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED",
+            "SELECT id,ticket_id,attempts,event_type,event_data FROM discord_notifications WHERE failed=0 AND delivered_at IS NULL AND next_attempt_at<=NOW() AND (leased_until IS NULL OR leased_until<NOW()) ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED",
           );
           job = rows[0];
           if (job)
@@ -193,16 +261,21 @@ export function createDiscordWorker({
         }
         if (!job) break;
         const [ticket] = await q(
-          "SELECT t.id,t.subject,t.priority,d.name department FROM tickets t JOIN departments d ON d.id=t.department_id WHERE t.id=?",
+          "SELECT t.id,t.subject,t.priority,t.status,d.name department FROM tickets t JOIN departments d ON d.id=t.department_id WHERE t.id=?",
           [job.ticket_id],
         );
         if (!ticket) continue; // A deleted ticket cascades the queued event.
+        const eventData =
+          typeof job.event_data === "string"
+            ? JSON.parse(job.event_data)
+            : job.event_data;
         try {
           await sendDiscord(
             settings.discord_webhook_url,
             notificationPayload(
               ticket,
               settings.discord_public_url || config.publicUrl,
+              { event: job.event_type || "created", data: eventData },
             ),
             { fetchImpl },
           );

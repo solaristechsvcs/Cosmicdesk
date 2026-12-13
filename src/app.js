@@ -1,3 +1,4 @@
+import { queueDiscordEvent } from "./discord.js";
 import { registerNotificationRoutes } from "./notification-routes.js";
 import { csrf, staff, hash, canAccess } from "./access.js";
 import {
@@ -155,6 +156,19 @@ export function createApp({ config, pool, store }) {
   };
   const route = (fn) => (req, res, next) =>
     Promise.resolve(fn(req, res)).catch(next);
+  const notify = (conn, req, ticketId, event, changes = []) =>
+    req.settings.discord_enabled === "1"
+      ? queueDiscordEvent(conn, {
+          ticketId,
+          event,
+          changes,
+          actor: staff(req)
+            ? req.session.user.name
+            : req.session.user
+              ? "Customer"
+              : "Guest",
+        })
+      : Promise.resolve();
   const statuses = ["open", "pending", "closed"],
     priorities = ["low", "normal", "high", "urgent"];
   app.use((req, res, next) => {
@@ -362,11 +376,7 @@ export function createApp({ config, pool, store }) {
           [id, req.session.user?.id || null, name, clean(message)],
         );
         await saveAttachment(conn, m.insertId, req.file);
-        if (req.settings.discord_enabled === "1")
-          await conn.execute(
-            "INSERT INTO discord_notifications(ticket_id) VALUES (?)",
-            [id],
-          );
+        await notify(conn, req, id, "created");
         await conn.commit();
       } catch (e) {
         await conn.rollback();
@@ -600,20 +610,31 @@ export function createApp({ config, pool, store }) {
       );
     }),
   );
+
   app.post(
     "/tickets/:id/reply",
     route(async (req, res) => {
-      const [t] = await q("SELECT * FROM tickets WHERE id=?", [req.params.id]);
-      if (!t || !canAccess(req, t)) return fail(res, req, "Access denied", 403);
-      if (t.status === "closed" && !staff(req))
-        return fail(res, req, "Ticket is closed");
       const body = clean(req.body.body);
       if (!body || body.length > 10000)
         return fail(res, req, "Invalid message");
-      const internal = staff(req) && req.body.internal_note === "1" ? 1 : 0;
       const conn = await pool.getConnection();
+      let t;
       try {
         await conn.beginTransaction();
+        const [rows] = await conn.execute(
+          "SELECT * FROM tickets WHERE id=? FOR UPDATE",
+          [req.params.id],
+        );
+        t = rows[0];
+        if (!t || !canAccess(req, t)) {
+          await conn.rollback();
+          return fail(res, req, "Access denied", 403);
+        }
+        if (t.status === "closed" && !staff(req)) {
+          await conn.rollback();
+          return fail(res, req, "Ticket is closed");
+        }
+        const internal = staff(req) && req.body.internal_note === "1" ? 1 : 0;
         const [m] = await conn.execute(
           "INSERT INTO ticket_messages (ticket_id,author_id,author_name,body,internal_note) VALUES (?,?,?,?,?)",
           [
@@ -628,10 +649,11 @@ export function createApp({ config, pool, store }) {
         await conn.execute("UPDATE tickets SET updated_at=NOW() WHERE id=?", [
           t.id,
         ]);
+        if (!internal) await notify(conn, req, t.id, "reply");
         await conn.commit();
-      } catch (e) {
+      } catch (error) {
         await conn.rollback();
-        throw e;
+        throw error;
       } finally {
         conn.release();
       }
@@ -765,31 +787,64 @@ export function createApp({ config, pool, store }) {
       res.redirect("/admin/departments");
     }),
   );
+
   app.post(
     "/tickets/:id/assign",
     requireStaff,
     route(async (req, res) => {
-      const [ticket] = await q("SELECT * FROM tickets WHERE id=?", [
-        req.params.id,
-      ]);
-      if (!ticket || !canAccess(req, ticket))
-        return fail(res, req, "Ticket unavailable", 404);
-      const id = req.body.staff_id || null;
-      if (id) {
-        const [u] = await q(
-          "SELECT id FROM users WHERE id=? AND (role='admin' OR (role='staff' AND EXISTS (SELECT 1 FROM staff_departments WHERE user_id=users.id AND department_id=?)))",
-          [id, ticket.department_id],
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        const [[ticket]] = await conn.execute(
+          "SELECT * FROM tickets WHERE id=? FOR UPDATE",
+          [req.params.id],
         );
-        if (!u) return fail(res, req, "Invalid staff member");
+        if (!ticket || !canAccess(req, ticket)) {
+          await conn.rollback();
+          return fail(res, req, "Ticket unavailable", 404);
+        }
+        const id = req.body.staff_id || null;
+        let target = null;
+        if (id) {
+          const [rows] = await conn.execute(
+            "SELECT id,name FROM users WHERE id=? AND (role='admin' OR (role='staff' AND EXISTS (SELECT 1 FROM staff_departments WHERE user_id=users.id AND department_id=?)))",
+            [id, ticket.department_id],
+          );
+          target = rows[0];
+          if (!target) {
+            await conn.rollback();
+            return fail(res, req, "Invalid staff member");
+          }
+        }
+        if (String(ticket.assigned_to || "") !== String(id || "")) {
+          const [old] = ticket.assigned_to
+            ? await conn.execute("SELECT name FROM users WHERE id=?", [
+                ticket.assigned_to,
+              ])
+            : [[]];
+          await conn.execute("UPDATE tickets SET assigned_to=? WHERE id=?", [
+            id,
+            ticket.id,
+          ]);
+          await conn.execute(
+            "INSERT INTO audit_logs(actor_id,action,ticket_id) VALUES (?,?,?)",
+            [req.session.user.id, "assign:" + (id || "none"), ticket.id],
+          );
+          await notify(conn, req, ticket.id, "assignment", [
+            {
+              name: "Assigned to",
+              from: old[0]?.name || "Unassigned",
+              to: target?.name || "Unassigned",
+            },
+          ]);
+        }
+        await conn.commit();
+      } catch (error) {
+        await conn.rollback();
+        throw error;
+      } finally {
+        conn.release();
       }
-      await q("UPDATE tickets SET assigned_to=? WHERE id=?", [
-        id,
-        req.params.id,
-      ]);
-      await q(
-        "INSERT INTO audit_logs (actor_id,action,ticket_id) VALUES (?,?,?)",
-        [req.session.user.id, "assign:" + (id || "none"), req.params.id],
-      );
       res.redirect("/tickets/" + req.params.id);
     }),
   );
@@ -797,25 +852,42 @@ export function createApp({ config, pool, store }) {
     "/tickets/:id/status",
     requireStaff,
     route(async (req, res) => {
-      const [ticket] = await q("SELECT * FROM tickets WHERE id=?", [
-        req.params.id,
-      ]);
-      if (!ticket || !canAccess(req, ticket))
-        return fail(res, req, "Ticket unavailable", 404);
       if (!statuses.includes(req.body.status))
         return fail(res, req, "Invalid status");
-      await q("UPDATE tickets SET status=? WHERE id=?", [
-        req.body.status,
-        req.params.id,
-      ]);
-      await q(
-        "INSERT INTO audit_logs (actor_id,action,ticket_id) VALUES (?,?,?)",
-        [req.session.user.id, "status:" + req.body.status, req.params.id],
-      );
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        const [[ticket]] = await conn.execute(
+          "SELECT * FROM tickets WHERE id=? FOR UPDATE",
+          [req.params.id],
+        );
+        if (!ticket || !canAccess(req, ticket)) {
+          await conn.rollback();
+          return fail(res, req, "Ticket unavailable", 404);
+        }
+        if (ticket.status !== req.body.status) {
+          await conn.execute("UPDATE tickets SET status=? WHERE id=?", [
+            req.body.status,
+            ticket.id,
+          ]);
+          await conn.execute(
+            "INSERT INTO audit_logs(actor_id,action,ticket_id) VALUES (?,?,?)",
+            [req.session.user.id, "status:" + req.body.status, ticket.id],
+          );
+          await notify(conn, req, ticket.id, "status", [
+            { name: "Status", from: ticket.status, to: req.body.status },
+          ]);
+        }
+        await conn.commit();
+      } catch (error) {
+        await conn.rollback();
+        throw error;
+      } finally {
+        conn.release();
+      }
       res.redirect("/tickets/" + req.params.id);
     }),
   );
-
   app.post(
     "/tickets/:id/routing",
     requireStaff,
@@ -832,32 +904,65 @@ export function createApp({ config, pool, store }) {
           return fail(res, req, "Ticket unavailable", 404);
         }
         const [deps] = await conn.execute(
-          "SELECT id FROM departments WHERE id=?",
+          "SELECT id,name FROM departments WHERE id=?",
           [req.body.department_id || 0],
         );
         if (!deps.length || !priorities.includes(req.body.priority)) {
           await conn.rollback();
           return fail(res, req, "Invalid routing");
         }
-        await conn.execute(
-          "UPDATE tickets SET department_id=?,priority=?,assigned_to=? WHERE id=?",
-          [
-            deps[0].id,
-            req.body.priority,
-            String(t.department_id) === String(deps[0].id)
-              ? t.assigned_to
-              : null,
-            t.id,
-          ],
-        );
-        await conn.execute(
-          "INSERT INTO audit_logs(actor_id,action,ticket_id) VALUES (?,?,?)",
-          [
-            req.session.user.id,
-            "routing:" + deps[0].id + ":" + req.body.priority,
-            t.id,
-          ],
-        );
+
+        const changes = [];
+        const moved = String(t.department_id) !== String(deps[0].id);
+        if (moved) {
+          const [[old]] = await conn.execute(
+            "SELECT name FROM departments WHERE id=?",
+            [t.department_id],
+          );
+          changes.push({
+            name: "Department",
+            from: old?.name || "Support",
+            to: deps[0].name,
+          });
+          if (t.assigned_to) {
+            const [[agent]] = await conn.execute(
+              "SELECT name FROM users WHERE id=?",
+              [t.assigned_to],
+            );
+            changes.push({
+              name: "Assigned to",
+              from: agent?.name || "Assigned",
+              to: "Unassigned",
+            });
+          }
+        }
+        if (t.priority !== req.body.priority)
+          changes.push({
+            name: "Priority",
+            from: t.priority,
+            to: req.body.priority,
+          });
+        if (changes.length) {
+          await conn.execute(
+            "UPDATE tickets SET department_id=?,priority=?,assigned_to=? WHERE id=?",
+            [deps[0].id, req.body.priority, moved ? null : t.assigned_to, t.id],
+          );
+          await conn.execute(
+            "INSERT INTO audit_logs(actor_id,action,ticket_id) VALUES (?,?,?)",
+            [
+              req.session.user.id,
+              "routing:" + deps[0].id + ":" + req.body.priority,
+              t.id,
+            ],
+          );
+          const kind =
+            changes.length === 1
+              ? changes[0].name === "Priority"
+                ? "priority"
+                : "department"
+              : "updated";
+          await notify(conn, req, t.id, kind, changes);
+        }
         await conn.commit();
       } catch (e) {
         await conn.rollback();

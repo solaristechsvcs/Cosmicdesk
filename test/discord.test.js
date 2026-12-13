@@ -123,3 +123,51 @@ test("disabled notification worker never claims jobs or calls Discord", async ()
   await worker.stop();
   assert.equal(calls, 0);
 });
+test("update notifications use event snapshots and show specific changes", () => {
+  const data = {
+    ticket: {
+      id: 42,
+      subject: "Ticket subject",
+      department: "Technical",
+      priority: "high",
+      status: "pending",
+    },
+    actor: "Agent",
+    changes: [{ name: "Status", from: "open", to: "pending" }],
+    occurredAt: "2026-12-13T12:00:00.000Z",
+    body: "private reply",
+  };
+  const payload = notificationPayload(
+    {
+      id: 42,
+      subject: "changed later",
+      department: "Billing",
+      priority: "low",
+      status: "closed",
+    },
+    "https://desk.example.com",
+    { event: "status", data },
+  );
+  assert.equal(payload.embeds[0].title, "Status changed on ticket #42");
+  assert.equal(payload.embeds[0].description, "Ticket subject");
+  assert.equal(
+    payload.embeds[0].fields.find((f) => f.name === "Status").value,
+    "pending",
+  );
+  assert.equal(
+    payload.embeds[0].fields.find((f) => f.name === "Status change").value,
+    "open → pending",
+  );
+  assert.equal(payload.embeds[0].timestamp, data.occurredAt);
+  assert.ok(!JSON.stringify(payload).includes("private reply"));
+  assert.deepEqual(payload.allowed_mentions, { parse: [] });
+  const reply = notificationPayload(data.ticket, "https://desk.example.com", {
+    event: "reply",
+    data: { ...data, actor: "Guest", changes: [] },
+  });
+  assert.equal(reply.embeds[0].title, "New reply on ticket #42");
+  assert.equal(
+    reply.embeds[0].fields.find((f) => f.name === "Reply from").value,
+    "Guest",
+  );
+});

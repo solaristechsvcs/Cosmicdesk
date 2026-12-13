@@ -27,3 +27,7 @@ If startup previously failed with Duplicate column name help_topic_id, install t
 ## Discord migration
 
 Migration 003 adds discord_notifications and default disabled Discord settings. It does not alter existing ticket columns or delete data. It is safe to resume after an interrupted CREATE/seed step; existing queue rows and saved settings are preserved. No notifications are sent until an administrator saves a webhook and enables notifications.
+
+## Discord activity migration
+
+004_discord_events.js is a guarded JavaScript migration. It adds event_type (default created for existing jobs) and nullable event_data JSON, establishes a non-unique ticket_id index for the FK, then removes only unique indexes covering ticket_id alone. The original primary key and all queued/delivered/failed job rows remain. Metadata checks make the known partial states resumable. It does not reset the webhook or enable flag. Legacy jobs without event metadata still deliver as new-ticket alerts; new events retain their own immutable metadata. It runs through npm run migrate / Wisp restart alongside the SQL migrations.

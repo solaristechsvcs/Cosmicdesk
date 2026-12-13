@@ -76,13 +76,19 @@ export async function migrate(db, { log = console.log } = {}) {
       "001_attachments.sql",
       "002_helpdesk.sql",
       "003_discord.sql",
+      "004_discord_events.js",
     ]) {
       const [rows] = await db.execute(
         "SELECT version FROM schema_migrations WHERE version=?",
         [version],
       );
       if (rows.length) continue;
-      if (version === "002_helpdesk.sql") await applyHelpdesk(db);
+      if (version === "004_discord_events.js") {
+        const { up } = await import(
+          new URL("../migrations/" + version, import.meta.url)
+        );
+        await up(db);
+      } else if (version === "002_helpdesk.sql") await applyHelpdesk(db);
       else
         await db.query(
           await readFile(
