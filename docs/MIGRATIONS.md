@@ -31,3 +31,7 @@ Migration 003 adds discord_notifications and default disabled Discord settings. 
 ## Discord activity migration
 
 004_discord_events.js is a guarded JavaScript migration. It adds event_type (default created for existing jobs) and nullable event_data JSON, establishes a non-unique ticket_id index for the FK, then removes only unique indexes covering ticket_id alone. The original primary key and all queued/delivered/failed job rows remain. Metadata checks make the known partial states resumable. It does not reset the webhook or enable flag. Legacy jobs without event metadata still deliver as new-ticket alerts; new events retain their own immutable metadata. It runs through npm run migrate / Wisp restart alongside the SQL migrations.
+
+## Discord reply migration
+
+005_discord_replies.sql adds discord_staff_links and discord_reply_forms using CREATE TABLE IF NOT EXISTS. It leaves ticket data, notification queues, saved webhooks and existing settings intact. It is safe to resume the known partial CREATE state and is recorded only after success. New staff mappings start empty; no Discord account receives access through migration. Existing config.js is not modified; application credentials and explicit mappings are operator setup steps.

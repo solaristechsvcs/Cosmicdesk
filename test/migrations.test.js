@@ -49,7 +49,7 @@ test(
       const [[ledger]] = await db.query(
         "SELECT COUNT(*) count FROM schema_migrations",
       );
-      assert.equal(ledger.count, 4);
+      assert.equal(ledger.count, 5);
       // Recover fully existing tables whose ledger row was lost; preserve admin choices.
       await db.query(
         "DELETE FROM schema_migrations WHERE version='002_helpdesk.sql'; DELETE FROM staff_departments WHERE department_id!=2; UPDATE settings SET setting_value='My business' WHERE setting_key='desk_name'; UPDATE help_topics SET name='Custom topic' WHERE id=1; ALTER TABLE tickets DROP FOREIGN KEY fk_ticket_topic; CREATE INDEX recovery_department ON tickets(department_id); DROP INDEX idx_queue ON tickets",

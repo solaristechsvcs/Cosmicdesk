@@ -415,6 +415,7 @@ async function serve() {
   const shutdown = () =>
     server.close(async () => {
       await notifications.stop();
+      await app.locals.discordInteractions.drain();
       await store.close();
       await pool.end();
       process.exit(0);

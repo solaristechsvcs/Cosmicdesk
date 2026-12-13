@@ -1,3 +1,8 @@
+import {
+  discordApplication,
+  sendBotNotification,
+  validateDiscordApplication,
+} from "./discord-application.js";
 export function webhookUrl(value) {
   let url;
   try {
@@ -224,14 +229,19 @@ export function createDiscordWorker({
           )
         ).map((row) => [row.setting_key, row.setting_value]),
       );
-      if (settings.discord_enabled !== "1" || !settings.discord_webhook_url)
+      if (
+        settings.discord_enabled !== "1" ||
+        (!settings.discord_webhook_url && !discordApplication(config).enabled)
+      )
         return;
       // Validate before claiming work; the stored secret never appears in logs or job errors.
       try {
-        webhookUrl(settings.discord_webhook_url);
+        if (discordApplication(config).enabled)
+          validateDiscordApplication(discordApplication(config));
+        else webhookUrl(settings.discord_webhook_url);
       } catch {
         log(
-          "[discord] Saved webhook URL is invalid; update Notifications settings.",
+          "[discord] Discord delivery configuration is invalid; check private application settings or the saved webhook.",
         );
         return;
       }
@@ -270,15 +280,17 @@ export function createDiscordWorker({
             ? JSON.parse(job.event_data)
             : job.event_data;
         try {
-          await sendDiscord(
-            settings.discord_webhook_url,
-            notificationPayload(
+          await sendTicketNotification({
+            config,
+            webhook: settings.discord_webhook_url,
+            payload: notificationPayload(
               ticket,
               settings.discord_public_url || config.publicUrl,
               { event: job.event_type || "created", data: eventData },
             ),
-            { fetchImpl },
-          );
+            ticketId: ticket.id,
+            fetchImpl,
+          });
           await q(
             "UPDATE discord_notifications SET delivered_at=NOW(),leased_until=NULL,last_error=NULL WHERE id=?",
             [job.id],
@@ -335,4 +347,16 @@ export function createDiscordWorker({
       await inflight;
     },
   };
+}
+
+export async function sendTicketNotification({
+  config = {},
+  webhook,
+  payload,
+  ticketId,
+  fetchImpl = fetch,
+}) {
+  if (discordApplication(config).enabled)
+    return sendBotNotification(config, payload, ticketId, { fetchImpl });
+  return sendDiscord(webhook, payload, { fetchImpl });
 }

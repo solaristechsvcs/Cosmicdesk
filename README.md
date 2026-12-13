@@ -49,3 +49,8 @@ Use the header’s Light mode / Dark mode button to switch appearance instantly.
 Restart Wisp to install the update and apply migration 003. Open **Admin → Notifications**, paste your Discord channel webhook URL, set your helpdesk public URL, enable alerts and save. Use **Send test notification** to check the connection. New tickets, public replies, assignments, priority/status changes and department transfers then post to that channel. Internal notes and reply bodies stay private. See [Discord setup and delivery behavior](docs/DEPLOYMENT.md#discord-ticket-notifications).
 
 Existing Discord setups also receive update alerts after restarting Wisp to apply migration 004; the webhook configuration is retained. Unchanged saves do not send alerts.
+
+
+## Reply from Discord
+
+Optional application-bot mode adds a **Reply to ticket** button and public-reply form to new Discord alerts. Only explicitly linked, currently authorized staff can submit replies. Follow the [Discord application setup guide](docs/DISCORD_SETUP.md) for the Developer Portal settings, minimal permissions, private config.js snippet and staff account linking. Ordinary webhooks remain available for one-way alerts. Restart Wisp to apply migration 005 before configuration.

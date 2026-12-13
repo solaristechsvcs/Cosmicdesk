@@ -287,7 +287,7 @@ test(
       const [[history]] = await db.query(
         "SELECT COUNT(*) count FROM schema_migrations",
       );
-      assert.equal(history.count, 4);
+      assert.equal(history.count, 5);
       await db.query(
         "UPDATE discord_notifications SET delivered_at=NULL,attempts=0,next_attempt_at=NOW() ORDER BY id LIMIT 1",
       );

@@ -1,3 +1,5 @@
+import { registerDiscordInteractions } from "./discord-interactions.js";
+import { registerDiscordStaffRoutes } from "./discord-staff-routes.js";
 import { queueDiscordEvent } from "./discord.js";
 import { registerNotificationRoutes } from "./notification-routes.js";
 import { csrf, staff, hash, canAccess } from "./access.js";
@@ -45,6 +47,10 @@ export function createApp({ config, pool, store }) {
         "default-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     });
     next();
+  });
+  app.locals.discordInteractions = registerDiscordInteractions(app, {
+    pool,
+    config,
   });
   const attempts = new Map();
   app.use((req, res, next) => {
@@ -1074,6 +1080,7 @@ export function createApp({ config, pool, store }) {
   });
   app.post("/admin/topics", requireAdmin, saveTopic);
   app.post("/admin/topics/:id", requireAdmin, saveTopic);
+  registerDiscordStaffRoutes(app, { pool, config, requireAdmin, route, fail });
   registerNotificationRoutes(app, { pool, config, requireAdmin, route, fail });
   app.get("/admin/settings", requireAdmin, (req, res) =>
     res.send(

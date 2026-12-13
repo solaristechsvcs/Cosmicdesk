@@ -6,5 +6,14 @@ export default {
  publicUrl: process.env.PUBLIC_URL || 'http://localhost:3014',
  // Set true behind one trusted HTTPS reverse proxy; never expose that backend directly.
  trustProxy: process.env.TRUST_PROXY === '1' ? 1 : false,
- secureCookies: process.env.NODE_ENV === 'production'
+ secureCookies: process.env.NODE_ENV === 'production',
+ // Optional interactive Discord replies; keep the bot token private.
+ discordApplication: {
+   enabled: process.env.DISCORD_REPLIES_ENABLED === "1",
+   applicationId: process.env.DISCORD_APPLICATION_ID || "",
+   publicKey: process.env.DISCORD_PUBLIC_KEY || "",
+   botToken: process.env.DISCORD_BOT_TOKEN || "",
+   guildId: process.env.DISCORD_GUILD_ID || "",
+   channelId: process.env.DISCORD_CHANNEL_ID || ""
+ }
 };

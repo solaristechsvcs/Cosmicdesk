@@ -77,6 +77,7 @@ export async function migrate(db, { log = console.log } = {}) {
       "002_helpdesk.sql",
       "003_discord.sql",
       "004_discord_events.js",
+      "005_discord_replies.sql",
     ]) {
       const [rows] = await db.execute(
         "SELECT version FROM schema_migrations WHERE version=?",

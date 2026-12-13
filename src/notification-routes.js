@@ -1,5 +1,13 @@
 import { esc, field, form, page } from "./views.js";
-import { webhookUrl, notificationPayload, sendDiscord } from "./discord.js";
+import {
+  webhookUrl,
+  notificationPayload,
+  sendTicketNotification,
+} from "./discord.js";
+import {
+  discordApplication,
+  validateDiscordApplication,
+} from "./discord-application.js";
 
 export function registerNotificationRoutes(
   app,
@@ -20,6 +28,12 @@ export function registerNotificationRoutes(
     requireAdmin,
     route(async (req, res) => {
       const saved = await settings();
+      const bot = discordApplication(config);
+      let appReady = false;
+      try {
+        validateDiscordApplication(bot);
+        appReady = true;
+      } catch {}
       const [counts] = await q(
         "SELECT SUM(delivered_at IS NULL AND failed=0) pending,SUM(delivered_at IS NOT NULL) delivered,SUM(failed=1) failed FROM discord_notifications",
       );
@@ -98,7 +112,15 @@ export function registerNotificationRoutes(
           )
           .join("") +
         "</article>";
-      res.send(page(req, "Notifications", body));
+      const botInfo =
+        "<article><h2>Reply to ticket from Discord</h2><p>Application bot: " +
+        (appReady
+          ? "Configured"
+          : bot.enabled
+            ? "Incomplete configuration"
+            : "Disabled") +
+        '. Bot messages include a reply button; normal webhooks remain available for one-way alerts.</p><p><a href="/admin/discord-staff">Manage authorized Discord staff</a></p><p>Interactions endpoint: <code>/discord/interactions</code>. Configure your application in private config.js using the setup guide.</p></article>';
+      res.send(page(req, "Notifications", botInfo + body));
     }),
   );
   app.post(
@@ -142,12 +164,19 @@ export function registerNotificationRoutes(
       }
       const enabled =
         req.body.clear_webhook !== "1" && req.body.enabled === "1";
-      if (enabled && !url)
+      if (enabled && !url && !discordApplication(config).enabled)
         return fail(
           res,
           req,
           "Save a Discord webhook URL before enabling notifications.",
         );
+      if (enabled && discordApplication(config).enabled) {
+        try {
+          validateDiscordApplication(discordApplication(config));
+        } catch (error) {
+          return fail(res, req, error.message);
+        }
+      }
       const conn = await pool.getConnection();
       try {
         await conn.beginTransaction();
@@ -182,13 +211,14 @@ export function registerNotificationRoutes(
     requireAdmin,
     route(async (req, res) => {
       const current = await settings();
-      if (!current.discord_webhook_url)
+      if (!current.discord_webhook_url && !discordApplication(config).enabled)
         return fail(res, req, "Save your webhook URL before sending a test.");
       try {
-        await sendDiscord(
-          current.discord_webhook_url,
-          notificationPayload(null, config.publicUrl, { test: true }),
-        );
+        await sendTicketNotification({
+          config,
+          webhook: current.discord_webhook_url,
+          payload: notificationPayload(null, config.publicUrl, { test: true }),
+        });
       } catch (error) {
         return fail(
           res,
